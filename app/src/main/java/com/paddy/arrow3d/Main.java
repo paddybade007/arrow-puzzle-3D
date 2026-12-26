@@ -66,8 +66,8 @@ class Puzzle extends View {
     private static final float SLIDER_RIGHT = 310;
     private static final String BOOSTERS_KEY = "boosters_level_";
     private static final long BOOST_ESCAPE_MS = 400;
-    private static final long ESCAPE_MS = 400;
-    private static final float BUBBLE_SPACING = .48f;
+    private static final long ESCAPE_MS = 600;
+    private static final float BUBBLE_SPACING = .20f;
     private static final long BUBBLE_LIFETIME_MS = 285;
     private static final int[] BUBBLE_COLORS = {
             0xffed5194, 0xff1695a4, 0xffc19249, 0xff9c66da, 0xff55b994
@@ -87,6 +87,12 @@ class Puzzle extends View {
     final String[] titles={"Aurora","Porcelain","Sunset","Forest","Prism","Random"};
     private final Random themeRandom=new Random();
     private int themeChoice;
+    private static final String COLORFUL_ARROWS_KEY = "colorfulArrows";
+    private static final float SETTINGS_HEIGHT = 190f;
+    private static final int[] LIGHT_BOARD_INK = {
+            0xff086b68, 0xffac2963, 0xff19599a, 0xff985000, 0xff673ea2
+    };
+    private boolean colorfulArrows;
     private boolean transparencyEnabled,adjustingTransparency;
     private int transparencyPercent;
 
@@ -125,10 +131,10 @@ class Puzzle extends View {
         unlocked=prefs.getInt("max",0);
         transparencyEnabled=prefs.getBoolean(TRANSPARENCY_ENABLED_KEY,true);
         transparencyPercent=prefs.getInt(TRANSPARENCY_PERCENT_KEY,DEFAULT_TRANSPARENCY);
-        themeChoice=prefs.getInt("theme",PORCELAIN);
+        themeChoice=prefs.getInt("theme",RANDOM_THEME);
         theme=themeChoice==RANDOM_THEME?prefs.getInt("randomTheme",PORCELAIN):themeChoice;
         boosters=FREE_BOOSTERS;
-        col=palettes[theme];
+        applyTheme(theme);
         paint.setTextAlign(Paint.Align.CENTER);
         paint.setStrokeJoin(Paint.Join.ROUND);paint.setStrokeCap(Paint.Cap.ROUND);
         facePaint.setStrokeJoin(Paint.Join.ROUND);
@@ -149,6 +155,7 @@ class Puzzle extends View {
 
     void applyTheme(int palette){
         theme=palette;col=palettes[palette];bg=null;
+        colorfulArrows=prefs.getBoolean(COLORFUL_ARROWS_KEY,theme==4);
     }
     void chooseRandomTheme(){
         int palette=themeRandom.nextInt(palettes.length-1);
@@ -392,7 +399,9 @@ class Puzzle extends View {
         mat.setValues(m);
     }
     // Draw in local grid coordinates. Clip a continuous route to each visible voxel.
-    void drawArrow(Arrow a, boolean rearFacing){
+    private final RectF boardBounds = new RectF();
+
+    void drawArrow(Arrow a, boolean rearFacing, float travelLength){
         float f=0;
         if(a.effect!=0){
             float duration = a.gone ? escapeDuration(a) : 440f;
@@ -400,13 +409,14 @@ class Puzzle extends View {
             if(f>=1)a.effect=0;else active=true;
         }
         if(a.gone&&a.effect==0)return;
-        int color=theme==4?rainbow[a.id%5]:col[3];
+        int[] arrowColors=theme==PORCELAIN?LIGHT_BOARD_INK:rainbow;
+        int color=colorfulArrows?arrowColors[a.id%arrowColors.length]:col[3];
         float dx=a.dir%W,dy=a.dir/W;
         int[] cells=a.cells;
         float x=cells[0]%W-.5f,y=cells[0]/W-.5f;
         float shift=0,tail=cells.length-1;
         if(a.gone){
-            shift=escapeDistance(a,f);tail-=shift;color=col[4];
+            shift=escapeDistance(travelLength,f);tail-=shift;color=col[4];
         }else if(a.effect!=0){
             shift=.21f*(float)Math.sin(15*f)*(1-f);color=0xffff5368;
         }else if(a==hint)color=theme==1?0xffdc4214:0xffffce46;
@@ -430,22 +440,47 @@ class Puzzle extends View {
         paint.setColor(rearFacing ? REAR_ARROW_COLOR : color);
         if(!rearFacing && (a==hint||a.gone)){
             paint.setStrokeWidth(.44f);
-            paint.setAlpha(Math.round(62 * (1-f*f)));
+            paint.setAlpha(62);
             c.drawPath(line,paint);
         }
         paint.setStrokeWidth(theme==PORCELAIN?.18f:.155f);
         int alpha = rearFacing ? REAR_ARROW_ALPHA : 255;
-        paint.setAlpha(a.gone ? Math.round(alpha * (1-f*f)) : alpha);
+        paint.setAlpha(alpha);
         c.drawPath(line,paint);
     }
     private long escapeDuration(Arrow arrow){
         return arrow.boostedEscape ? BOOST_ESCAPE_MS : ESCAPE_MS;
     }
 
-    private float escapeDistance(Arrow arrow,float progress){
-        float travel=progress*progress;
-        if(arrow.boostedEscape)travel*=3-2*progress;
-        return (arrow.cells.length+3)*travel;
+    private float escapeDistance(float length, float progress){
+        return length * progress * progress * (3 - 2 * progress);
+    }
+
+    // Return the distance in grid cells needed for the entire shaft to cross the square.
+    private float projectEscape(Arrow arrow){
+        projectHead(arrow);
+        int axis = Math.abs(arrow.dir) == 1 ? 0 : 1;
+        int sign = Integer.signum(arrow.dir);
+        float dx = sign * m[axis], dy = sign * m[axis + 3];
+        float step = (float)Math.hypot(dx, dy);
+        if(step < 4){
+            // Keep a foreshortened escape moving visibly, even on an edge-on face.
+            float factor = 4 / Math.max(step, .001f);
+            dx = step < .001f ? sign * 4 : dx * factor;
+            dy = step < .001f ? 0 : dy * factor;
+            int head = arrow.cells[0];
+            float anchor = (axis == 0 ? head % W : head / W) - .5f;
+            m[2] += (m[axis] - sign * dx) * anchor;
+            m[5] += (m[axis + 3] - sign * dy) * anchor;
+            m[axis] = sign * dx;
+            m[axis + 3] = sign * dy;
+            mat.setValues(m);
+        }
+        float toX = dx == 0 ? Float.POSITIVE_INFINITY
+                : ((dx > 0 ? boardBounds.right : boardBounds.left) - point[0]) / dx;
+        float toY = dy == 0 ? Float.POSITIVE_INFINITY
+                : ((dy > 0 ? boardBounds.bottom : boardBounds.top) - point[1]) / dy;
+        return Math.max(0, Math.min(toX, toY)) + arrow.cells.length + 1;
     }
 
     // A positive offset follows the bent shaft from head to tail.
@@ -469,26 +504,26 @@ class Puzzle extends View {
         mat.mapPoints(point);
     }
 
-    private void drawEscapeBubbles(){
+    private void drawEscapes(){
         for(Arrow arrow : b.arrows){
             if(!arrow.gone || arrow.start == 0) continue;
             long age = now - arrow.start;
             long duration = escapeDuration(arrow);
             if(age < 0 || age >= duration + BUBBLE_LIFETIME_MS) continue;
-            Plane plane = arrow.plane;
-            if(!arrow.boostedEscape && eye[plane.axis] * plane.sign < MIN_FACING) continue;
-
             active = true;
-            project(plane);
-            float pathLength = arrow.cells.length + 3;
-            float travelled = escapeDistance(arrow, clamp(age / (float)duration, 0, 1));
+            float pathLength = projectEscape(arrow);
+            if(age < duration){
+                c.save();
+                c.concat(mat);
+                drawArrow(arrow, false, pathLength);
+                c.restore();
+            }
+            float travelled = escapeDistance(pathLength, clamp(age / (float)duration, 0, 1));
             for(int i = 0; i * BUBBLE_SPACING <= travelled; i++){
                 float distance = i * BUBBLE_SPACING;
                 float fraction = distance / pathLength;
                 // Invert the arrow's easing to timestamp each mark along the path.
-                double emitted = arrow.boostedEscape
-                        ? .5 - Math.sin(Math.asin(1 - 2 * fraction) / 3)
-                        : Math.sqrt(fraction);
+                double emitted = .5 - Math.sin(Math.asin(1 - 2 * fraction) / 3);
                 float life = (float)((age - emitted * duration) / BUBBLE_LIFETIME_MS);
                 if(life < 0 || life >= 1) continue;
                 projectTail(arrow, arrow.cells.length - 1 - distance);
@@ -496,7 +531,7 @@ class Puzzle extends View {
                 float spread = .4f + life;
                 float x = point[0] + (seed % 7 - 3) * spread;
                 float y = point[1] + (seed % 5 - 2) * spread;
-                float radius = (1.6f + (seed % 4) * .65f) * (1 - .28f * life);
+                float radius = (1.8f + (seed % 4) * .65f) * (1 - .28f * life);
                 fill(BUBBLE_COLORS[seed % BUBBLE_COLORS.length]);
                 paint.setAlpha(Math.round(225 * (1 - life)));
                 c.drawCircle(x, y, radius, paint);
@@ -532,7 +567,7 @@ class Puzzle extends View {
         c.save();
         c.clipRect(t.x,t.y,t.x+b.n,t.y+b.n);
         for (Arrow a : t.p.list) {
-            if (!isBoosted(a)) drawArrow(a, rearFacing);
+            if (!a.gone) drawArrow(a, rearFacing, 0);
         }
         c.restore();
     }
@@ -603,8 +638,11 @@ class Puzzle extends View {
         aurora();
         c.save();c.clipRect(0,111,360,dockY()-27);
         drawPlatform();
+        float halfSide = Math.min(176, Math.min(cy - 111, dockY() - 27 - cy));
+        boardBounds.set(180-halfSide, cy-halfSide, 180+halfSide, cy+halfSide);
+        c.clipRect(boardBounds);
         model();
-        drawEscapeBubbles();
+        drawEscapes();
         c.restore();
         drawTopBar();
         if (firstBoost != null) {
@@ -860,24 +898,25 @@ class Puzzle extends View {
         }
     }
     private float settingsTop(){
-        return dockY() - 34f - 144f;
+        return dockY() - 34f - SETTINGS_HEIGHT;
     }
     private void drawSettings(){
         float top=settingsTop();
         int accent=iconColor(0xff7721ea,0xffbf9cff);
-        box(180,top+72,322,144,24,col[5]);
+        box(180,top+SETTINGS_HEIGHT/2,322,SETTINGS_HEIGHT,24,col[5]);
         label("Settings",180,top+24,20,col[6],true);
         icon(Icon.CLOSE,310,top+24);
 
         paint.setTextAlign(Paint.Align.LEFT);
+        label("Colorful arrows",SLIDER_LEFT,top+163,16,col[6],true);
         label("Cube Transparency",SLIDER_LEFT,top+62,16,col[6],true);
         label("Transparency",SLIDER_LEFT,top+97,13,col[7],false);
         paint.setTextAlign(Paint.Align.RIGHT);
         label(transparencyPercent+"%",SLIDER_RIGHT,top+97,13,col[7],true);
         paint.setTextAlign(Paint.Align.CENTER);
 
-        box(290,top+62,40,22,11,transparencyEnabled?accent:col[7]);
-        fill(col[0]);c.drawCircle(transparencyEnabled?299:281,top+62,8,paint);
+        drawSettingsSwitch(top+62,transparencyEnabled,accent);
+        drawSettingsSwitch(top+163,colorfulArrows,accent);
 
         float thumb=SLIDER_LEFT+(SLIDER_RIGHT-SLIDER_LEFT)*transparencyPercent/100f;
         float sliderY=top+121;
@@ -886,6 +925,10 @@ class Puzzle extends View {
             box((SLIDER_LEFT+thumb)/2,sliderY,thumb-SLIDER_LEFT,4,2,accent);
         }
         fill(transparencyEnabled?accent:col[7]);c.drawCircle(thumb,sliderY,8,paint);
+    }
+    private void drawSettingsSwitch(float y,boolean enabled,int accent){
+        box(290,y,40,22,11,enabled?accent:col[7]);
+        fill(col[0]);c.drawCircle(enabled?299:281,y,8,paint);
     }
     void closeSettings(){
         finishTransparencyAdjustment();
@@ -919,8 +962,11 @@ class Puzzle extends View {
                     updateTransparency(x);
                     finishTransparencyAdjustment();
                 }else if(Math.hypot(x-startX,y-startY)<10){
-                    if(y<top||y>top+144||x<19||x>341||(x>=288&&Math.abs(y-(top+24))<=16)){
+                    if(y<top||y>top+SETTINGS_HEIGHT||x<19||x>341||(x>=288&&Math.abs(y-(top+24))<=16)){
                         closeSettings();
+                    }else if(x>=SLIDER_LEFT-10&&x<=322&&Math.abs(y-(top+163))<=20){
+                        colorfulArrows=!colorfulArrows;
+                        prefs.edit().putBoolean(COLORFUL_ARROWS_KEY,colorfulArrows).apply();
                     }else if(x>=SLIDER_LEFT-10&&x<=322&&Math.abs(y-(top+62))<=21){
                         transparencyEnabled=!transparencyEnabled;
                         prefs.edit().putBoolean(TRANSPARENCY_ENABLED_KEY,transparencyEnabled).apply();
@@ -934,6 +980,7 @@ class Puzzle extends View {
         invalidate();
     }
     Arrow pick(float x,float y){
+        if (!boardBounds.contains(x,y)) return null;
         Plane surface=displayedSurface();
         for(int i=b.tiles.size()-1;i>=0;i--){
             Tile t=b.tiles.get(i);Plane p=t.p;
@@ -1015,11 +1062,7 @@ class Puzzle extends View {
         float radius = 3 + 18 * (1 - fade);
 
         c.save();
-        c.clipRect(0,111,360,dockY()-27);
-        c.save();
-        c.concat(mat);
-        drawArrow(arrow, false);
-        c.restore();
+        c.clipRect(boardBounds);
 
         c.translate(x, y);
         fill(0xffdedaff);
