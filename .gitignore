@@ -1,9 +1,57 @@
+# Gradle
 .gradle/
-.idea/
-build/
+**/build/
 local.properties
+
+# Android Studio
+.idea/
 *.iml
+captures/
+.externalNativeBuild/
+.cxx/
+.kotlin/
+
+# APK and App Bundle
 *.apk
 *.aab
+*.ap_
+*.dex
+*.class
+output-metadata.json
+
+# Signing keys - IMPORTANT
 *.jks
 *.keystore
+*.p12
+keystore.properties
+key.properties
+signing.properties
+
+# Secrets
+.env
+.env.*
+secrets.properties
+google-services.json
+
+# Logs
+*.log
+*.hprof
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Temporary files
+*.tmp
+*.bak
+*.swp
+
+# IDE
+.vscode/
+
+# Release builds
+**/release/
+
+# Gradle wrapper - keep in Git
+!gradle/wrapper/gradle-wrapper.jar
